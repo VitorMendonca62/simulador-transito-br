@@ -714,6 +714,7 @@ impl Network {
                 "lost": s.stats.lost,
                 "queued": s.stats.queued,
                 "meanTravel": if s.stats.finished > 0 { s.stats.travel_sum / s.stats.finished as f64 } else { 0.0 },
+                "meanSpeedKmh": s.metrics.mean_speed_kmh(),
                 "redRuns": s.stats.red_runs,
                 "laneChanges": s.stats.lane_changes,
                 "illegalMoves": s.stats.illegal_moves,

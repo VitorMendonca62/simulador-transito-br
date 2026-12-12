@@ -63,82 +63,13 @@ export function SimPanel() {
             <dd>{st.finished.toLocaleString('pt-BR')}</dd>
           </div>
           <div>
-            <dt>Na fila de entrada</dt>
-            <dd>{st.queued.toLocaleString('pt-BR')}</dd>
-          </div>
-          <div title="Veículos que fizeram uma manobra proibida (faixa errada) para seguir a rota">
-            <dt>Manobras irregulares</dt>
-            <dd>{(st.illegalMoves ?? 0).toLocaleString('pt-BR')}</dd>
-          </div>
-          <div title="Trocas de faixa sobre a linha contínua antes do cruzamento, feitas por quem ficou preso na fila da faixa errada">
-            <dt>Cruzaram linha contínua</dt>
-            <dd>{(st.solidCrossings ?? 0).toLocaleString('pt-BR')}</dd>
-          </div>
-          <div title="Entradas no cruzamento sem espaço para sair do outro lado (CTB art. 45); entre parênteses, as de quem tem o perfil de fechar o cruzamento">
-            <dt>Fecharam o cruzamento</dt>
-            <dd>
-              {(st.boxEntries ?? 0).toLocaleString('pt-BR')}
-              {st.boxEntries ? ` (${(st.boxEntriesBlockers ?? 0).toLocaleString('pt-BR')})` : ''}
-            </dd>
-          </div>
-          <div title="Tempo somado de veículos parados na linha esperando alguém sair do meio do cruzamento">
-            <dt>Espera por cruzamento ocupado</dt>
-            <dd>{`${((st.boxWait ?? 0) / 60).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} veíc·min`}</dd>
-          </div>
-          <div title="Pares de veículos com as carrocerias sobrepostas dentro de um cruzamento (colisão na simulação). Entre parênteses, entre curvas que não se cruzam mas passam perto demais (geometria). O esperado é zero.">
-            <dt>Colisões no cruzamento</dt>
-            <dd>
-              {(st.junctionOverlaps ?? 0).toLocaleString('pt-BR')}
-              {st.junctionOverlapsGeom ? ` (+${st.junctionOverlapsGeom.toLocaleString('pt-BR')})` : ''}
-            </dd>
-          </div>
-          <div title="Freadas acima de 5 m/s² (uma por episódio)">
-            <dt>Freadas bruscas</dt>
-            <dd>{(st.harshBrakes ?? 0).toLocaleString('pt-BR')}</dd>
-          </div>
-          <div>
             <dt>Viagem média</dt>
             <dd>{st.meanTravel ? `${(st.meanTravel / 60).toFixed(1)} min` : '—'}</dd>
           </div>
-          {st.motoSpawned ? (
-            <div title="Motos em circulação e viagens concluídas (também entram em Na rede e Concluídos)">
-              <dt>Motos</dt>
-              <dd>
-                {(st.motosActive ?? 0).toLocaleString('pt-BR')} na rede · {(st.motoFinished ?? 0).toLocaleString('pt-BR')} concluídas
-                {st.motosInCorridor ? ` · ${st.motosInCorridor.toLocaleString('pt-BR')} no corredor` : ''}
-                {st.motosContra ? ` · ${st.motosContra.toLocaleString('pt-BR')} na contramão` : ''}
-              </dd>
-            </div>
-          ) : null}
-          {st.motoRedGo || st.contraEntries ? (
-            <div title="Motos da parcela que avançaram o vermelho com o cruzamento livre (não contam como furo) e entradas na contramão em trecho curto de mão única">
-              <dt>Motos no vermelho · contramão</dt>
-              <dd>
-                {(st.motoRedGo ?? 0).toLocaleString('pt-BR')} · {(st.contraEntries ?? 0).toLocaleString('pt-BR')}
-              </dd>
-            </div>
-          ) : null}
-          {st.busTripsDone != null && (st.busesActive || st.busTripsDone || st.busStops) ? (
-            <>
-              <div title="Ônibus de linha em circulação e viagens concluídas (não entram nas contagens dos carros)">
-                <dt>Ônibus de linha</dt>
-                <dd>
-                  {(st.busesActive ?? 0).toLocaleString('pt-BR')} na rede · {st.busTripsDone.toLocaleString('pt-BR')} concluídas
-                </dd>
-              </div>
-              <div title="Distância ÷ tempo total das viagens de ônibus concluídas, incluindo paradas e cruzamentos">
-                <dt>Velocidade comercial</dt>
-                <dd>{st.busTripsDone ? `${(st.busSpeedKmh ?? 0).toFixed(1)} km/h` : '—'}</dd>
-              </div>
-              <div title="Paradas atendidas; entre parênteses, as que o ônibus não conseguiu alcançar na faixa do ponto">
-                <dt>Paradas</dt>
-                <dd>
-                  {(st.busStops ?? 0).toLocaleString('pt-BR')}
-                  {st.busStopsMissed ? ` (${st.busStopsMissed.toLocaleString('pt-BR')} perdidas)` : ''}
-                </dd>
-              </div>
-            </>
-          ) : null}
+          <div title="Velocidade média dos veículos na rede, ponderada pelo tempo de viagem, desde o início da simulação">
+            <dt>Velocidade média</dt>
+            <dd>{st.meanSpeedKmh ? `${st.meanSpeedKmh.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} km/h` : '—'}</dd>
+          </div>
         </dl>
       )}
       <StepControls />

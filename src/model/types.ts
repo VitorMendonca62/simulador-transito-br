@@ -171,6 +171,8 @@ export interface SimStats {
   lost: number
   queued: number
   meanTravel: number
+  /** velocidade média (km/h) ponderada pelo tempo de veículo, desde o início */
+  meanSpeedKmh?: number
   redRuns: number
   laneChanges: number
   illegalMoves?: number
