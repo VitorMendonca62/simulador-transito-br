@@ -97,7 +97,7 @@ export const TYPICAL_PARAMS = {
   busStopCarPct: 2,
 } satisfies Partial<DemandParams>
 
-export const DEFAULT_PARAMS: DemandParams = { ...TYPICAL_PARAMS, hour: 7, seed: 1 }
+export const DEFAULT_PARAMS: DemandParams = { ...TYPICAL_PARAMS, hour: 6.5, seed: 1 }
 
 export interface Profile {
   id: string

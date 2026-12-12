@@ -39,7 +39,7 @@ No app, clique em **Recife**. O mapa da cidade já vem com o projeto, e o app pe
 - as **zonas de demanda da Pesquisa OD 2018**, com a matriz de viagens de carro;
 - os **semáforos oficiais da CTTU**, no lugar dos do OpenStreetMap.
 
-Depois clique em **Iniciar** no painel **Simulação**, à esquerda. A simulação começa às 05:00 e segue o perfil horário da pesquisa.
+Depois clique em **Iniciar** no painel **Simulação**, à esquerda. A simulação começa às 06:30, com a demanda em 115 % da pesquisa, e segue o perfil horário dela. A hora e a escala da demanda podem ser mudadas no painel **Zonas**.
 
 Para outra cidade, exporte uma área em [openstreetmap.org/export](https://www.openstreetmap.org/export) ou baixe um recorte `.pbf` (Geofabrik, BBBike) e use **Importar → Mapa**.
 

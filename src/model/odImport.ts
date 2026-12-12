@@ -3,6 +3,9 @@ import { ZONE_COLORS, type Zone } from './demand'
 import { findGateways, gatewaySplitter, gatewayZones, inside, internalZones, type GatewayInfo } from './gatewayImport'
 import type { NetworkData } from './types'
 
+/** Escala inicial da matriz importada (1,15 = 115 % da OD 2018); ajustável no painel Zonas. */
+export const OD_DEFAULT_SCALE = 1.15
+
 /** Arquivo gerado por scripts/od_recife/gerar_od.py (public/data/od2018_zonas.json). */
 export interface OdSource {
   fonte: string
@@ -177,7 +180,7 @@ export function buildOdImport(src: OdSource, data: Pick<NetworkData, 'meta' | 'n
     })
     const hourly = remap(src.horas)
     const hourlyMoto = src.horasMoto?.length === 24 ? remap(src.horasMoto) : undefined
-    return { zones, imp: { name, scale: 1, hourly, hourlyMoto, merged } }
+    return { zones, imp: { name, scale: OD_DEFAULT_SCALE, hourly, hourlyMoto, merged } }
   }
 
   const ext = src.zonas.map((z, i) => ({ i, poly: polys[i], municipio: z.municipio })).filter((z) => !keep[z.i])
@@ -212,7 +215,7 @@ export function buildOdImport(src: OdSource, data: Pick<NetworkData, 'meta' | 'n
   const hourlyMoto = src.horasMoto?.length === 24 ? remap(src.horasMoto, false) : undefined
   return {
     zones: [...zones, ...gatewayZones(gates)],
-    imp: { name, scale: 1, hourly, hourlyMoto, merged, gateways: gates, dropped: Math.round(dropped) },
+    imp: { name, scale: OD_DEFAULT_SCALE, hourly, hourlyMoto, merged, gateways: gates, dropped: Math.round(dropped) },
   }
 }
 
