@@ -10,19 +10,27 @@ pub const NO_DATA: u8 = 255;
 /// colunas da série por balde (ver `Metrics::series`)
 pub const SERIES_COLS: usize = 7;
 
+/// Acumuladores de um trecho direcionado, juntos na memória (`sample` roda por veículo a cada passo): tempo ocupado,
+/// velocidade × tempo e tempo parado, no balde atual e na janela curta do mapa de calor.
+#[derive(Clone, Copy, Default)]
+#[repr(align(32))]
+struct Acc {
+    occ: f32,
+    spd: f32,
+    stop: f32,
+    w_occ: f32,
+    w_spd: f32,
+    w_stop: f32,
+}
+
 pub struct Metrics {
     nd: usize,
     nz: usize,
     // balde atual
-    occ: Vec<f32>,
-    spd: Vec<f32>,
-    stop: Vec<f32>,
+    acc: Vec<Acc>,
     entries: Vec<u16>,
     bucket_start: f64,
-    // janela curta para o mapa de calor em tempo real
-    w_occ: Vec<f32>,
-    w_spd: Vec<f32>,
-    w_stop: Vec<f32>,
+    // mapa de calor em tempo real
     ema_ratio: Vec<f32>,
     ema_queue: Vec<f32>,
     seen: Vec<bool>,
@@ -67,14 +75,9 @@ impl Metrics {
         Metrics {
             nd,
             nz,
-            occ: vec![0.0; nd],
-            spd: vec![0.0; nd],
-            stop: vec![0.0; nd],
+            acc: vec![Acc::default(); nd],
             entries: vec![0; nd],
             bucket_start: -1.0,
-            w_occ: vec![0.0; nd],
-            w_spd: vec![0.0; nd],
-            w_stop: vec![0.0; nd],
             ema_ratio: vec![1.0; nd],
             ema_queue: vec![0.0; nd],
             seen: vec![false; nd],
@@ -109,17 +112,18 @@ impl Metrics {
     /// Um veículo numa faixa do trecho direcionado `d` durante `dt` com velocidade `v`.
     #[inline]
     pub fn sample(&mut self, d: usize, v: f32, dt: f32, node: usize, dist_to_end: f32) {
-        self.occ[d] += dt;
-        self.spd[d] += v * dt;
-        self.w_occ[d] += dt;
-        self.w_spd[d] += v * dt;
+        let a = &mut self.acc[d];
+        a.occ += dt;
+        a.spd += v * dt;
+        a.w_occ += dt;
+        a.w_spd += v * dt;
         self.veh_time += dt as f64;
         self.veh_speed_time += (v * dt) as f64;
         self.run_veh_time += dt as f64;
         self.run_speed_time += (v * dt) as f64;
         if v < 1.4 {
-            self.stop[d] += dt;
-            self.w_stop[d] += dt;
+            a.stop += dt;
+            a.w_stop += dt;
             if dist_to_end < 45.0 {
                 self.node_delay[node] += dt;
                 if self.stopped_now[node] == 0 {
@@ -169,9 +173,9 @@ impl Metrics {
         // janela de calor (5 s): mistura exponencial; sem veículos, volta lentamente ao fluxo livre
         if now - self.window_start >= 5.0 {
             for d in 0..self.nd {
-                if self.w_occ[d] > 0.0 {
-                    let ratio = ((self.w_spd[d] / self.w_occ[d]) / free_speed(d).max(0.5)).clamp(0.0, 1.0);
-                    let q = (self.w_stop[d] / self.w_occ[d]).clamp(0.0, 1.0);
+                if self.acc[d].w_occ > 0.0 {
+                    let ratio = ((self.acc[d].w_spd / self.acc[d].w_occ) / free_speed(d).max(0.5)).clamp(0.0, 1.0);
+                    let q = (self.acc[d].w_stop / self.acc[d].w_occ).clamp(0.0, 1.0);
                     if self.seen[d] {
                         self.ema_ratio[d] = 0.65 * self.ema_ratio[d] + 0.35 * ratio;
                         self.ema_queue[d] = 0.65 * self.ema_queue[d] + 0.35 * q;
@@ -180,9 +184,9 @@ impl Metrics {
                         self.ema_queue[d] = q;
                         self.seen[d] = true;
                     }
-                    self.w_occ[d] = 0.0;
-                    self.w_spd[d] = 0.0;
-                    self.w_stop[d] = 0.0;
+                    self.acc[d].w_occ = 0.0;
+                    self.acc[d].w_spd = 0.0;
+                    self.acc[d].w_stop = 0.0;
                 } else if self.seen[d] {
                     self.ema_ratio[d] += (1.0 - self.ema_ratio[d]) * 0.12;
                     self.ema_queue[d] *= 0.88;
@@ -193,15 +197,15 @@ impl Metrics {
         if now - self.bucket_start >= BUCKET_S {
             let mut row = vec![NO_DATA; self.nd];
             for d in 0..self.nd {
-                if self.occ[d] > 0.0 {
-                    let ratio = ((self.spd[d] / self.occ[d]) / free_speed(d).max(0.5)).clamp(0.0, 1.0);
+                if self.acc[d].occ > 0.0 {
+                    let ratio = ((self.acc[d].spd / self.acc[d].occ) / free_speed(d).max(0.5)).clamp(0.0, 1.0);
                     row[d] = (ratio * 254.0).round() as u8;
-                    self.run_occ[d] += self.occ[d];
-                    self.run_spd[d] += self.spd[d];
+                    self.run_occ[d] += self.acc[d].occ;
+                    self.run_spd[d] += self.acc[d].spd;
                 }
-                self.occ[d] = 0.0;
-                self.spd[d] = 0.0;
-                self.stop[d] = 0.0;
+                self.acc[d].occ = 0.0;
+                self.acc[d].spd = 0.0;
+                self.acc[d].stop = 0.0;
                 self.entries[d] = 0;
             }
             if self.hist_speed.len() >= HIST_MAX {
@@ -243,7 +247,7 @@ impl Metrics {
     pub fn run_ratio(&self, free_speed: &dyn Fn(usize) -> f32) -> Vec<u8> {
         (0..self.nd)
             .map(|d| {
-                let (o, s) = (self.run_occ[d] + self.occ[d], self.run_spd[d] + self.spd[d]);
+                let (o, s) = (self.run_occ[d] + self.acc[d].occ, self.run_spd[d] + self.acc[d].spd);
                 if o <= 0.0 {
                     NO_DATA
                 } else {

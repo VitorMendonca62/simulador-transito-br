@@ -173,7 +173,7 @@ impl Sim {
             let fl = self.conns[p as usize - self.nl].from as usize;
             self.edge_veh[fl].last().map_or(false, |&j| {
                 let j = j as usize;
-                self.choice[j] == p && self.enter_ok[j] && self.lanes[fl].len - self.s[j] < CONTRA_NEAR
+                self.veh[j].choice == p && self.veh[j].enter_ok && self.lanes[fl].len - self.veh[j].s < CONTRA_NEAR
             })
         })
     }
@@ -199,12 +199,12 @@ impl Sim {
             let len = self.lanes[cl].len;
             for &m in &self.edge_veh[cl] {
                 let m = m as usize;
-                let (m0, m1) = (self.s[m] - self.vlen[m], self.s[m]);
+                let (m0, m1) = (self.veh[m].s - self.veh[m].vlen, self.veh[m].s);
                 for &a in &self.contra_adj[cl] {
                     for &j in &self.edge_veh[a as usize] {
                         let j = j as usize;
                         // posição de j medida a partir do nó final do trecho
-                        let (j0, j1) = (len - self.s[j], len - self.s[j] + self.vlen[j]);
+                        let (j0, j1) = (len - self.veh[j].s, len - self.veh[j].s + self.veh[j].vlen);
                         if m0 < j1 && j0 < m1 {
                             out.push((m as u32, j as u32));
                         }

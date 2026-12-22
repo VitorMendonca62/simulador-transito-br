@@ -316,6 +316,18 @@ dado que não depende dela: **o JS do mapa gasta ~7 ms por desenho ao arrastar**
 orçamento de 16,7 ms a 60 fps. Se a máquina real ficar abaixo de 55 fps ao arrastar, começar por aí (perfil com
 `PROF=` no `bench-browser.mjs`).
 
+**2026-12-21: dados do veículo juntos na memória** (`sim/mod.rs`, `sim/edge_list.rs`, `sim/metrics.rs`), resultado idêntico.
+Ataca as faltas de cache do corpo do `step` apontadas na etapa 2. O B1 de outubro juntou só 4 campos e não rendeu,
+porque o resto do veículo continuava espalhado.
+- `Veh`: os 22 campos lidos por veículo a cada passo em 64 bytes (uma linha de cache); os demais seguem um vetor por campo.
+- `EdgeList`: até 5 veículos no próprio registro da aresta, sem um `Vec` no heap por aresta.
+- `Metrics`: acumuladores de cada trecho num registro só (B2 de outubro).
+
+Nativo, 4 zonas com 25 % de motos, min 6–8, núcleo fixo, 3 rodadas alternadas: 5,68 → **5,28 ms por passo (−7 %)**. O ritmo
+no navegador não foi medido sobre esta versão. Validação: `recife_fingerprint` (novo: posição, velocidade, aceleração e
+decisões de todos os veículos, minuto a minuto) igual bit a bit em 4 cenários de 9 a 12 min, com motos, ônibus e
+infratores; 92 testes passam.
+
 ## 6. Testado e descartado nesta auditoria
 
 | Opção | Resultado |
