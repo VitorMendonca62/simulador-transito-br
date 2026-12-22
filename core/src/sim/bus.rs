@@ -246,8 +246,8 @@ impl Sim {
                 self.bacc[id] = [0.0, 0.0, h];
                 // faixa inicial curta: o ônibus já nasce sobre o primeiro ponto (o terminal) e embarca ali
                 if let Some(st) = self.bus_plans[p as usize].stops.first() {
-                    if st.step == 0 && st.lane == self.edge[id] && st.s < self.s[id] + 3.0 {
-                        self.v[id] = 0.0;
+                    if st.step == 0 && st.lane == self.veh[id].edge && st.s < self.veh[id].s + 3.0 {
+                        self.veh[id].v = 0.0;
                         self.start_boarding(id);
                     }
                 }
@@ -309,7 +309,7 @@ impl Sim {
 
     /// Ao entrar na faixa `to` vindo de uma conversão: avança o passo do caminho.
     pub(super) fn bus_enter(&mut self, i: usize, to: usize) {
-        let p = &self.bus_plans[self.route[i] as usize];
+        let p = &self.bus_plans[self.veh[i].route as usize];
         let k = self.bstep[i] as usize;
         if k + 1 < p.dirseg.len() && p.dirseg[k + 1] == self.lanes[to].dirseg {
             self.bstep[i] += 1;
@@ -319,7 +319,7 @@ impl Sim {
     /// Ponto em que o veículo `i`, na faixa `e`, vai parar: a próxima parada do ônibus (se ele está na faixa dela) ou o
     /// ponto de ônibus escolhido pelo carro da parcela que para no ponto.
     fn stop_target(&mut self, i: usize, e: usize) -> Option<f32> {
-        let r = self.route[i];
+        let r = self.veh[i].route;
         if r != NONE {
             let p = &self.bus_plans[r as usize];
             let st = p.stops.get(self.bstop[i] as usize)?;
@@ -331,15 +331,15 @@ impl Sim {
             if st.lane as usize == e {
                 return Some(st.s);
             }
-            return (self.wait[i] < STOP_MERGE_WAIT).then(|| st.s.min(self.lanes[e].len - LC_SOLID_ZONE - 2.0).max(0.5));
+            return (self.veh[i].wait < STOP_MERGE_WAIT).then(|| st.s.min(self.lanes[e].len - LC_SOLID_ZONE - 2.0).max(0.5));
         }
-        if self.stop_car[i] != 1 {
+        if self.veh[i].stop_car != 1 {
             return None;
         }
         if self.stop_at[i].is_nan() {
             // o primeiro ponto da faixa que ainda dá para alcançar freando com conforto
-            let need = self.v[i] * self.v[i] / (2.0 * self.bcomf[i]) + 5.0;
-            let s = self.s[i];
+            let need = self.veh[i].v * self.veh[i].v / (2.0 * self.veh[i].bcomf) + 5.0;
+            let s = self.veh[i].s;
             let at = self.lane_stops.get(&(e as u32)).and_then(|v| v.iter().copied().find(|&x| x - s > need))?;
             self.stop_at[i] = at;
         }
@@ -349,14 +349,14 @@ impl Sim {
     /// Obstáculo virtual (parado) na parada: o IDM freia até ali; a frente fica na posição da parada.
     pub(super) fn stop_lead(&mut self, i: usize, e: usize) -> Option<(f32, f32)> {
         let at = self.stop_target(i, e)?;
-        let gap = at + 2.0 - self.s[i];
+        let gap = at + 2.0 - self.veh[i].s;
         (gap > -1.0).then_some((gap.max(0.1), 0.0))
     }
 
     /// Depois da integração: começa, conta e encerra o embarque; parada que ficou para trás é contada como perdida.
     pub(super) fn stop_update(&mut self, i: usize, dt: f32) {
-        let e = self.edge[i] as usize;
-        let bus = self.route[i] != NONE;
+        let e = self.veh[i].edge as usize;
+        let bus = self.veh[i].route != NONE;
         if self.in_bay[i] != 0 && self.dwell[i] <= 0.0 {
             self.bay_merge(i);
             return;
@@ -368,21 +368,21 @@ impl Sim {
                 if bus {
                     self.bstop[i] += 1;
                 } else {
-                    self.stop_car[i] = 2;
+                    self.veh[i].stop_car = 2;
                     self.stop_at[i] = f32::NAN;
                 }
             }
             return;
         }
         if bus {
-            if self.v[i] < 0.3 {
+            if self.veh[i].v < 0.3 {
                 self.bacc[i][1] += dt;
             }
             // paradas que ficaram para trás: passo já percorrido, ou a frente além do ponto (em outra faixa ou não)
             loop {
-                let p = &self.bus_plans[self.route[i] as usize];
+                let p = &self.bus_plans[self.veh[i].route as usize];
                 let Some(st) = p.stops.get(self.bstop[i] as usize) else { break };
-                let passed = st.step < self.bstep[i] || (st.step == self.bstep[i] && (e >= self.nl || self.s[i] > st.s + 3.0));
+                let passed = st.step < self.bstep[i] || (st.step == self.bstep[i] && (e >= self.nl || self.veh[i].s > st.s + 3.0));
                 if !passed {
                     break;
                 }
@@ -392,16 +392,16 @@ impl Sim {
                 self.bus_lines[line].missed += 1;
             }
         }
-        if e >= self.nl || self.v[i] >= 0.3 {
+        if e >= self.nl || self.veh[i].v >= 0.3 {
             return;
         }
         let Some(at) = self.stop_target(i, e) else { return };
-        let d = at - self.s[i];
+        let d = at - self.veh[i].s;
         if d > STOP_REACH || d < -3.0 {
             return;
         }
         if bus {
-            if self.bus_plans[self.route[i] as usize].stops[self.bstop[i] as usize].lane as usize == e {
+            if self.bus_plans[self.veh[i].route as usize].stops[self.bstop[i] as usize].lane as usize == e {
                 self.start_boarding(i);
             }
         } else {
@@ -413,7 +413,7 @@ impl Sim {
     /// Começa o embarque do ônibus `i` na próxima parada dele.
     fn start_boarding(&mut self, i: usize) {
         {
-            let r = self.route[i] as usize;
+            let r = self.veh[i].route as usize;
             let hour = (self.time / 3600.0).rem_euclid(24.0);
             let (h0, f) = (hour.floor() as usize % 24, hour - hour.floor());
             let fac = self.bus_hour[h0] * (1.0 - f) + self.bus_hour[(h0 + 1) % 24] * f;
@@ -451,15 +451,15 @@ impl Sim {
             }
             h.last = now;
             // baia: sai da faixa para embarcar (quem vem atrás passa); cheia, embarca na faixa
-            let e = self.edge[i] as usize;
+            let e = self.veh[i].edge as usize;
             if baia && e < self.nl && *self.bay_occ.get(&sid).unwrap_or(&0) < BAY_CAP {
                 *self.bay_occ.entry(sid).or_insert(0) += 1;
                 self.unlink(e, i);
                 self.in_bay[i] = sid + 1;
-                self.v[i] = 0.0;
-                self.acc[i] = 0.0;
+                self.veh[i].v = 0.0;
+                self.veh[i].acc = 0.0;
                 let l = &self.lanes[e];
-                self.lat[i] = if l.dir == 0 { BAY_OFF } else { -BAY_OFF };
+                self.veh[i].lat = if l.dir == 0 { BAY_OFF } else { -BAY_OFF };
             }
         }
     }
@@ -467,13 +467,13 @@ impl Sim {
     /// Ônibus na baia, embarque terminado: volta à faixa quando há brecha (regra da fusão: o seguidor não precisa frear
     /// mais que `MERGE_BRAKE`; vão à frente para arrancar).
     fn bay_merge(&mut self, i: usize) {
-        let e = self.edge[i] as usize;
-        let (ld, fl) = self.around(e, self.s[i], i);
-        if ld.is_some_and(|j| self.s[j] - self.vlen[j] - self.s[i] < 3.0) {
+        let e = self.veh[i].edge as usize;
+        let (ld, fl) = self.around(e, self.veh[i].s, i);
+        if ld.is_some_and(|j| self.veh[j].s - self.veh[j].vlen - self.veh[i].s < 3.0) {
             return;
         }
         if let Some(f) = fl {
-            let gap = self.s[i] - self.vlen[i] - self.s[f];
+            let gap = self.veh[i].s - self.veh[i].vlen - self.veh[f].s;
             if gap < 1.0 || self.idm(f, Some((gap, 0.0))) < -MERGE_BRAKE {
                 return;
             }
@@ -489,7 +489,7 @@ impl Sim {
 
     /// Ônibus chegou ao fim do caminho.
     pub(super) fn bus_finish(&mut self, i: usize) {
-        let p = &self.bus_plans[self.route[i] as usize];
+        let p = &self.bus_plans[self.veh[i].route as usize];
         let ls = &mut self.bus_lines[p.line as usize];
         ls.trips += 1;
         ls.travel_s += self.time - self.t_spawn[i] as f64;
@@ -529,7 +529,7 @@ impl Sim {
 
     /// Ônibus em circulação, viagens concluídas e velocidade comercial média (km/h) das concluídas.
     pub fn bus_summary(&self) -> (usize, u64, f64) {
-        let active = (0..self.alive.len()).filter(|&i| self.alive[i] && self.route[i] != NONE).count();
+        let active = (0..self.veh.len()).filter(|&i| self.veh[i].alive && self.veh[i].route != NONE).count();
         let (d, t) = self.bus_lines.iter().fold((0.0, 0.0), |a, l| (a.0 + l.dist_m, a.1 + l.travel_s));
         (active, self.stats.bus_finished, if t > 0.0 { d / t * 3.6 } else { 0.0 })
     }
@@ -575,7 +575,7 @@ impl Sim {
 
     /// Diagnóstico para testes: (rota, passo, faixa ou conversão, embarcando) de cada ônibus em circulação.
     pub fn bus_states(&self) -> Vec<(u32, u32, u32, bool)> {
-        (0..self.alive.len()).filter(|&i| self.alive[i] && self.route[i] != NONE).map(|i| (self.route[i], self.bstep[i], self.edge[i], self.dwell[i] > 0.0)).collect()
+        (0..self.veh.len()).filter(|&i| self.veh[i].alive && self.veh[i].route != NONE).map(|i| (self.veh[i].route, self.bstep[i], self.veh[i].edge, self.dwell[i] > 0.0)).collect()
     }
 
     /// Trecho dirigido de cada passo do plano `p` e (de, para) de cada conversão: para conferir que o ônibus não sai do caminho.
@@ -592,19 +592,19 @@ impl Sim {
         lines.sort_unstable();
         lines.dedup();
         let mut next: Vec<(f32, usize, f32)> = Vec::new();
-        for i in (0..self.alive.len()).filter(|&i| self.alive[i] && self.route[i] != NONE) {
-            let p = &self.bus_plans[self.route[i] as usize];
+        for i in (0..self.veh.len()).filter(|&i| self.veh[i].alive && self.veh[i].route != NONE) {
+            let p = &self.bus_plans[self.veh[i].route as usize];
             let Some(st) = p.stops.iter().skip(self.bstop[i] as usize).find(|s| s.id == sid) else { continue };
             // distância e tempo livre: resto da faixa atual, passos até o da parada, posição na faixa dela
-            let e = self.edge[i] as usize;
+            let e = self.veh[i].edge as usize;
             let k0 = self.bstep[i] as usize;
             let (mut d, mut t) = if e < self.nl {
                 let l = &self.lanes[e];
                 if st.step as usize == k0 {
-                    let x = (st.s - self.s[i]).max(0.0);
+                    let x = (st.s - self.veh[i].s).max(0.0);
                     (x, x / (l.vfree * 0.85))
                 } else {
-                    let x = (l.len - self.s[i]).max(0.0);
+                    let x = (l.len - self.veh[i].s).max(0.0);
                     (x, x / (l.vfree * 0.85))
                 }
             } else {
@@ -622,7 +622,7 @@ impl Sim {
         let next: Vec<serde_json::Value> = next
             .iter()
             .take(8)
-            .map(|&(t, i, d)| json!({ "veh": i, "linha": self.bus_lines[self.bus_plans[self.route[i] as usize].line as usize].numero, "dist": d, "eta": t, "embarcando": self.dwell[i] > 0.0 }))
+            .map(|&(t, i, d)| json!({ "veh": i, "linha": self.bus_lines[self.bus_plans[self.veh[i].route as usize].line as usize].numero, "dist": d, "eta": t, "embarcando": self.dwell[i] > 0.0 }))
             .collect();
         let wait: Vec<serde_json::Value> = lines
             .iter()
@@ -644,30 +644,30 @@ impl Sim {
 
     /// Nome da próxima parada do ônibus `i` (vazio se não há).
     pub(super) fn next_stop_name(&self, i: usize) -> String {
-        let p = &self.bus_plans[self.route[i] as usize];
+        let p = &self.bus_plans[self.veh[i].route as usize];
         p.stops.get(self.bstop[i] as usize).map_or(String::new(), |st| self.stop_names[st.id as usize].clone())
     }
 
     /// Diagnóstico para testes: ônibus agora numa baia.
     pub fn buses_in_bay(&self) -> usize {
-        self.in_bay.iter().zip(&self.alive).filter(|(b, a)| **a && **b != 0).count()
+        self.in_bay.iter().zip(&self.veh).filter(|(b, a)| a.alive && **b != 0).count()
     }
 
     /// Diagnóstico para testes: tempo parado (`wait`, s) de cada ônibus de linha em circulação.
     pub fn bus_waits(&self) -> Vec<f32> {
-        (0..self.alive.len()).filter(|&i| self.alive[i] && self.route[i] != NONE).map(|i| self.wait[i]).collect()
+        (0..self.veh.len()).filter(|&i| self.veh[i].alive && self.veh[i].route != NONE).map(|i| self.veh[i].wait).collect()
     }
 
     /// Diagnóstico para testes: ônibus de linha parados há entre `a` e `b` s.
     pub fn bus_ids_waiting(&self, a: f32, b: f32) -> Vec<usize> {
-        (0..self.alive.len()).filter(|&i| self.alive[i] && self.route[i] != NONE && self.wait[i] > a && self.wait[i] <= b).collect()
+        (0..self.veh.len()).filter(|&i| self.veh[i].alive && self.veh[i].route != NONE && self.veh[i].wait > a && self.veh[i].wait <= b).collect()
     }
 
     /// Diagnóstico para testes: carros (não ônibus de linha) agora numa conversão só de ônibus e numa faixa de ônibus.
     pub fn cars_on_bus_edges(&self) -> (usize, usize) {
         let (mut conn, mut lane) = (0, 0);
-        for i in (0..self.alive.len()).filter(|&i| self.alive[i] && self.kind[i] != super::KIND_BUS) {
-            let e = self.edge[i] as usize;
+        for i in (0..self.veh.len()).filter(|&i| self.veh[i].alive && self.veh[i].kind != super::KIND_BUS) {
+            let e = self.veh[i].edge as usize;
             if e >= self.nl && self.conns[e - self.nl].bus_only {
                 conn += 1;
             }

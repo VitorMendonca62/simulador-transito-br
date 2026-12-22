@@ -3215,7 +3215,7 @@ fn corridor_run(lanes: u8, gen: f64, extra: &str, seconds: f64) -> (Network, usi
             for h in &hist { eprintln!("  {} / {}", h.get(m as usize).cloned().unwrap_or_default(), h.get(j as usize).cloned().unwrap_or_default()); }
             panic!("moto no corredor sobreposta a veículo da faixa (t={:.1}): {} / {}", s.time, s.dbg_veh(m as usize), s.dbg_veh(j as usize));
         }
-        for list in s.edge_lists().iter().chain(s.corridor_lists().iter()) {
+        for list in s.edge_lists().iter().map(|l| &l[..]).chain(s.corridor_lists().iter().map(|l| &l[..])) {
             for w in list.windows(2) {
                 let (sa, _) = s.vehicle_s(w[0]);
                 let (sb, lb) = s.vehicle_s(w[1]);
@@ -3473,7 +3473,7 @@ fn funnel_run(seed: u64, seconds: f64) -> (Network, f32) {
         n.sim.as_mut().unwrap().step(&n.net);
         let s = n.sim.as_ref().unwrap();
         assert!(s.corridor_conflicts().is_empty(), "moto no corredor sobreposta (t={:.1})", s.time);
-        for list in s.edge_lists().iter().chain(s.corridor_lists().iter()) {
+        for list in s.edge_lists().iter().map(|l| &l[..]).chain(s.corridor_lists().iter().map(|l| &l[..])) {
             for w in list.windows(2) {
                 let (sa, _) = s.vehicle_s(w[0]);
                 let (sb, lb) = s.vehicle_s(w[1]);
@@ -3503,5 +3503,42 @@ fn corridor_forced_exit_never_deadlocks() {
         assert!(st.finished > 350, "a fila escoa: {st:?}");
         assert_eq!(st.spawned, st.finished + st.lost + s.n_alive as u64, "conservação: {st:?}");
         assert!(max_wait < 120.0, "moto presa no corredor {max_wait:.0} s (semente {seed})");
+    }
+}
+
+/// Impressão digital da simulação no mapa real, minuto a minuto, para provar que uma otimização não muda o resultado
+/// (rodar antes e depois e comparar): `PERF_OSM=mapa cargo test --release recife_fingerprint -- --ignored --nocapture`.
+/// `FP_ZONES=n` = grade n×n, `FP_GEN` = viagens/h por zona, `FP_SEED`, `FP_MIN` = minutos, `FP_PARAMS`, `BUS=1` = linhas e CTTU.
+#[test]
+#[ignore]
+fn recife_fingerprint() {
+    let data = std::fs::read(std::env::var("PERF_OSM").expect("defina PERF_OSM")).unwrap();
+    let num = |k: &str, d: f64| std::env::var(k).ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(d);
+    let mut n = if std::env::var("BUS").is_ok() {
+        let pts: Vec<crate::extsig::ExtSignal> = serde_json::from_str(include_str!("../../public/data/semaforos_cttu.json")).unwrap();
+        let t = crate::transit::TransitData::parse(include_str!("../../public/data/onibus_recife.json")).unwrap();
+        crate::build_network_transit(&data, &pts, t, true).unwrap()
+    } else {
+        build_network_lazy_for_test(&data)
+    };
+    n.ensure_conns();
+    let k = num("FP_ZONES", 2.0) as usize;
+    let w = 12000.0 / k as f64;
+    let zones: Vec<String> = (0..k * k)
+        .map(|i| {
+            let (x, y) = (-6000.0 + (i / k) as f64 * w + 5.0, -6000.0 + (i % k) as f64 * w + 5.0);
+            let (x1, y1) = (x + w - 10.0, y + w - 10.0);
+            format!(r#"{{"id":{},"gen":{},"attr":1,"poly":[[{x},{y}],[{x1},{y}],[{x1},{y1}],[{x},{y1}]]}}"#, i + 1, num("FP_GEN", 30000.0))
+        })
+        .collect();
+    let json = format!(r#"{{"zones":[{}],"params":{{"seed":{},"hour":8,"busShare":3,"beta":0.02{}}}}}"#, zones.join(","), num("FP_SEED", 1.0), std::env::var("FP_PARAMS").unwrap_or_default());
+    n.start_sim(&json).unwrap();
+    for m in 1..=num("FP_MIN", 12.0) as usize {
+        let t = std::time::Instant::now();
+        for _ in 0..300 {
+            n.sim.as_mut().unwrap().step(&n.net);
+        }
+        let s = n.sim.as_ref().unwrap();
+        println!("min {m:>2} vivos {:>6} impressão {:016x} | {:.2} ms/passo", s.n_alive, s.fingerprint(), t.elapsed().as_secs_f64() * 1e3 / 300.0);
     }
 }
