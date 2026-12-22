@@ -2,15 +2,17 @@
 
 **Simulador de trânsito microscópico que roda inteiro no navegador, com regras brasileiras (CTB, mão direita) e dados reais do Recife.**
 
-Feito para gestores e planejadores testarem mudanças viárias antes de executá-las: tirar ou criar uma faixa, mudar um semáforo, proibir uma conversão, abrir uma via nova. Depois é só comparar o trânsito antes e depois. Não precisa de servidor nem de instalação: o núcleo é Rust compilado para WebAssembly e o mapa é desenhado em WebGL.
+Feito para gestores e planejadores testarem mudanças viárias antes de executá-las: tirar ou criar uma faixa, mudar um semáforo, proibir uma conversão, abrir uma via nova. Depois é só simular de novo, com a mesma demanda e a mesma semente, e ver o efeito nos indicadores. Não precisa de servidor nem de instalação: o núcleo é Rust compilado para WebAssembly e o mapa é desenhado em WebGL.
 
 [![Licença: AGPL v3](https://img.shields.io/badge/licen%C3%A7a-AGPL--3.0-blue.svg)](LICENSE)
 ![Rust + WebAssembly](https://img.shields.io/badge/n%C3%BAcleo-Rust%20%2B%20WASM-orange.svg)
 ![React + PixiJS](https://img.shields.io/badge/interface-React%20%2B%20PixiJS-61dafb.svg)
 
-![Simulação com 50 mil veículos no Recife](docs/img/recife-novo-simulacao.jpg)
+**[Abrir no navegador](https://simulador-transito-br.pages.dev)**
 
-<sub>Pico da manhã no Recife com a demanda da Pesquisa OD 2018: 50 mil veículos na rede. Vermelho é parado, laranja até 20 km/h, amarelo até 40 km/h, verde é livre e azul é ônibus.</sub>
+![Simulação com 22 mil veículos no Recife](docs/img/recife-novo-simulacao.jpg)
+
+<sub>Recife às 6h58, com a demanda da Pesquisa OD 2018 e as linhas de ônibus: 22 mil veículos na rede. Vermelho é parado, laranja até 20 km/h, amarelo até 40 km/h, verde é livre e azul é ônibus. As motos são os traços mais finos e claros.</sub>
 
 ## Sumário
 
@@ -37,7 +39,8 @@ npm run dev          # abre em http://localhost:5173
 No app, clique em **Recife**. O mapa da cidade já vem com o projeto, e o app pergunta se você quer importar junto:
 
 - as **zonas de demanda da Pesquisa OD 2018**, com a matriz de viagens de carro;
-- os **semáforos oficiais da CTTU**, no lugar dos do OpenStreetMap.
+- os **semáforos oficiais da CTTU**, no lugar dos do OpenStreetMap;
+- as **linhas de ônibus**, com itinerários, paradas e horários do GTFS do Grande Recife.
 
 Depois clique em **Iniciar** no painel **Simulação**, à esquerda. A simulação começa às 06:30, com a demanda em 115 % da pesquisa, e segue o perfil horário dela. A hora e a escala da demanda podem ser mudadas no painel **Zonas**.
 
@@ -59,13 +62,15 @@ Para outra cidade, exporte uma área em [openstreetmap.org/export](https://www.o
 **Demanda e simulação**
 - **Zonas de demanda**: desenhe zonas de geração e atração. A matriz origem-destino sai de um modelo gravitacional com perfis horários, e qualquer célula pode ser fixada à mão.
 - **Simulação microscópica** de carros, motos e ônibus: modelo de seguimento IDM, troca de faixa planejada pela rota, amarelo e esquerda permissiva no semáforo, preferência por aceitação de brecha, rotatórias e a regra da direita do CTB.
+- **Linhas de ônibus**: 290 linhas do GTFS do Grande Recife. Cada ônibus parte no horário programado, segue o itinerário e para nos pontos. Dá para ligar e desligar linhas, mudar a frequência por hora e editar paradas.
 - **Corredor de motos**: no trânsito lento, as motos andam entre as faixas e param na linha do semáforo à frente dos carros.
-- **Comportamento ajustável**: % de ônibus e de motos, motoristas com app de navegação desviando em tempo real (estilo Waze), quem ignora a sinalização e quem "fecha o cruzamento" (CTB art. 45). Já vem com valores típicos do Recife.
+- **Comportamento ajustável**: % de ônibus e de motos, motoristas com app de navegação desviando em tempo real (estilo Waze), quem ignora a sinalização, quem "fecha o cruzamento" (CTB art. 45) e motos que avançam o vermelho ou usam a faixa de ônibus. Já vem com valores típicos estimados para o Recife, sem medição local.
 - **Determinística por semente**: o mesmo cenário dá sempre o mesmo resultado.
 
 **Análise**
 - Mapa de calor de velocidade ou de filas, gráficos ao longo do tempo com replay.
-- **Cenários A/B**: salve o estado atual, altere o mapa, salve de novo e compare vazão, atraso, filas e os cruzamentos mais afetados, com a mesma demanda e semente.
+- **Comparação de mudanças**: anote os indicadores, edite a rede e simule de novo com a mesma demanda e semente. Exporte cada versão em `.json` para voltar a ela depois. A comparação é manual; para uma conclusão firme, repita com várias sementes.
+- **Desempenho por linha de ônibus**: velocidade comercial, tempo nas paradas e intervalo real entre ônibus.
 - **Depuração**: clique num veículo para ver rota, faixa, líder, próxima manobra e quem o está bloqueando; avance passo a passo e liste os veículos parados há mais tempo.
 
 ## Como usar
@@ -76,7 +81,7 @@ Para outra cidade, exporte uma área em [openstreetmap.org/export](https://www.o
 | --- | --- |
 | **Importar → Mapa** | Abre um `.osm` ou `.pbf` e descarta as edições do mapa anterior. Também dá para arrastar o arquivo para a janela. |
 | **Importar → Cenário** | Aplica um `.json` exportado (vias, faixas, semáforos, conversões e demanda) sobre o mapa aberto. |
-| **Recife** | Abre o mapa do Recife que vem com o projeto, com as zonas da OD 2018 e os semáforos da CTTU, se você quiser. |
+| **Recife** | Abre o mapa do Recife que vem com o projeto, com as zonas da OD 2018, os semáforos da CTTU e as linhas de ônibus, se você quiser. |
 | **Exportar cenário** | Baixa um `.json` com todas as edições. |
 | **+ / − / Ajustar** | Zoom e enquadrar o mapa inteiro. A escala aparece no rodapé. |
 
@@ -91,8 +96,8 @@ Para outra cidade, exporte uma área em [openstreetmap.org/export](https://www.o
 | **Construção e demolição** | Alterne entre **Construir** (clique para cada ponto da via nova) e **Demolir** (clique no trecho). |
 | **Semáforos** | Lista com busca por rua ou código CTTU. Clique num semáforo, na lista ou no mapa, para ver ciclo, fases e quando cada aproximação tem verde. **Colocar semáforo** cria um semáforo onde você clicar. |
 | **Zonas de demanda** | Desenhe zonas ou importe as da Pesquisa OD 2018; veja a matriz OD e as entradas e saídas na divisa. |
-| **Cenários A/B** | Salve, altere e compare cenários. |
-| **Camadas** | Liga e desliga vias, sinalização, nomes, nós, semáforos, veículos, zonas e grade. |
+| **Linhas de ônibus** | Ligue ou desligue linhas, ajuste a frequência por hora, edite paradas e veja o desempenho de cada linha. |
+| **Camadas** | Liga e desliga vias, sinalização, nomes, nós, semáforos, veículos, zonas, linhas de ônibus e grade. |
 
 Tudo fica salvo no navegador (IndexedDB): ao reabrir, o mapa e as edições voltam como estavam.
 
@@ -105,11 +110,14 @@ Tudo fica salvo no navegador (IndexedDB): ao reabrir, o mapa e as edições volt
     <td><img src="docs/img/recife-simulacao-calor.jpg" alt="Mapa de calor de velocidade"><br><sub>Mapa de calor de velocidade e gráficos da simulação.</sub></td>
     <td><img src="docs/img/recife-rota-veiculo.jpg" alt="Rota de um veículo selecionado"><br><sub>Rota restante, destino e estado de um veículo.</sub></td>
   </tr>
+  <tr>
+    <td colspan="2"><img src="docs/img/recife-linhas-onibus.jpg" alt="Painel de linhas de ônibus e itinerários no mapa"><br><sub>Linhas de ônibus do GTFS do Grande Recife encaixadas na rede.</sub></td>
+  </tr>
 </table>
 
 ## Dados reais do Recife
 
-O projeto traz o mapa do Recife (`public/data/mapa-recife.osm.gz`, recorte do OpenStreetMap de outubro de 2026) e dois conjuntos de dados oficiais já processados. Os scripts que geram cada um estão no repositório e podem ser rodados de novo.
+O projeto traz o mapa do Recife (`public/data/mapa-recife.osm.gz`, recorte do OpenStreetMap de outubro de 2026) e três conjuntos de dados oficiais já processados. Os scripts que geram cada um estão no repositório e podem ser rodados de novo.
 
 ![Zonas de tráfego da Pesquisa OD 2018](docs/img/recife-novo-zonas.jpg)
 
@@ -155,6 +163,19 @@ O script baixa, audita e normaliza a base, agrupa os pontos por interseção e c
 
 A CTTU não publica os planos semafóricos. Por isso, ciclos e tempos de verde são estimados e podem ser editados no painel **Semáforos**.
 
+### Linhas de ônibus
+
+As linhas vêm do GTFS oficial do Grande Recife Consórcio de Transporte (versão de outubro de 2026, dia útil): itinerários, paradas e horários de partida.
+
+```bash
+pip install -r scripts/onibus_recife/requirements.txt
+python scripts/onibus_recife/gerar_onibus.py
+```
+
+O script casa cada itinerário com as vias do OpenStreetMap e gera `public/data/onibus_recife.json`, o arquivo lido pelo simulador. No app, 871 dos 1.077 trechos de itinerário (81 %) encaixam na rede; os demais ficam desligados e aparecem no painel **Linhas de ônibus**. O tempo de embarque é estimado, porque não há dado de passageiros por parada.
+
+Método em [`data/onibus_recife/metodologia_onibus.md`](data/onibus_recife/metodologia_onibus.md) e cobertura em [`data/onibus_recife/relatorio_onibus.md`](data/onibus_recife/relatorio_onibus.md).
+
 ## Arquitetura
 
 ```mermaid
@@ -176,15 +197,16 @@ flowchart LR
 - **Simulação:** roda em passos fixos de 0,2 s dentro do worker, sem travar a interface. A meta é cerca de 50 mil veículos no navegador.
 
 ```
-core/                 núcleo Rust: osm, net, conn, extsig, render, demand, sim/
-src/engine/           desenho: MapView e camadas (semáforos, veículos, calor, conversões)
+core/                 núcleo Rust: osm, net, conn, extsig, transit, render, demand, sim/
+src/engine/           desenho: MapView e camadas (semáforos, veículos, ônibus, calor, conversões)
 src/model/            estado, ponte com o worker, persistência
 src/ui/               barra superior, trilho de painéis e painéis
 scripts/od_recife/    pipeline da Pesquisa OD 2018
 scripts/semaforos_recife/  pipeline dos semáforos da CTTU e ajustes manuais
+scripts/onibus_recife/  pipeline das linhas de ônibus (GTFS) e ajustes manuais
 scripts/perf/         medição de desempenho (navegador e WASM) do cenário de referência
 data/                 saídas dos pipelines (CSVs, relatórios, metadados)
-public/data/          mapa do Recife, zonas e semáforos lidos pelo app
+public/data/          mapa do Recife, zonas, semáforos e linhas lidos pelo app
 docs/CONTEXT.md       decisões, medições e roadmap
 ```
 
@@ -209,8 +231,9 @@ Contribuições são bem-vindas: abra uma issue para discutir a mudança antes d
 
 ## Limitações
 
-- **Tipos de veículo:** carros, motos e ônibus; sem caminhões nem pedestres. As motos andam na fila como um veículo curto, ainda sem corredor entre as faixas. A fase de pedestres do semáforo apenas para os carros.
-- **Ônibus:** ainda não há linhas com paradas.
+- **Sem calibração com o trânsito real:** os resultados ainda não foram comparados com contagens nem velocidades medidas nas ruas. Use-os para explorar hipóteses, não como previsão.
+- **Tipos de veículo:** carros, motos e ônibus; sem caminhões, bicicletas nem pedestres. A fase de pedestres do semáforo apenas para os carros.
+- **Ônibus:** 19 % dos trechos de itinerário não encaixam na rede e ficam desligados. O tempo de embarque é estimado.
 - **Origem e destino dentro da zona:** são sorteados (faixa pelo comprimento, nó de destino ao acaso), sem dados de onde as pessoas moram ou trabalham.
 - **Semáforos:** os tempos são de tempo fixo e estimados, sem detecção nem plano real. Os ajustes manuais da CTTU usam ids de nós do OSM de 2026; num OSM muito diferente, volta o encaixe automático.
 - **Desempenho da edição:** cada edição reconstrói a rede inteira. Leva centenas de milissegundos num mapa do tamanho do Recife.
@@ -221,6 +244,7 @@ Contribuições são bem-vindas: abra uma issue para discutir a mudança antes d
 - **Mapa:** © contribuidores do [OpenStreetMap](https://www.openstreetmap.org/copyright), licença ODbL.
 - **Pesquisa Origem-Destino Metropolitana 2018:** Instituto da Cidade Pelópidas Silveira (ICPS) e Grande Recife Consórcio de Transporte, no [Portal de Dados Abertos do Recife](https://dados.recife.pe.gov.br/dataset/pesquisa-origemdestino-metropolitana-2018).
 - **Semáforos:** base oficial da CTTU (Autarquia de Trânsito e Transporte Urbano do Recife), no [Portal de Dados Abertos do Recife](https://dados.recife.pe.gov.br/dataset/localizacao-dos-semaforos).
+- **Linhas de ônibus:** [GTFS do Grande Recife Consórcio de Transporte](https://www.granderecife.pe.gov.br/transporte/gtfs/).
 - **Limites de bairros:** Portal de Dados Abertos do Recife.
 
 ## Licença
