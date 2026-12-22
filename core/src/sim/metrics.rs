@@ -10,27 +10,29 @@ pub const NO_DATA: u8 = 255;
 /// colunas da série por balde (ver `Metrics::series`)
 pub const SERIES_COLS: usize = 7;
 
-/// Acumuladores de um trecho direcionado, juntos na memória (`sample` roda por veículo a cada passo): tempo ocupado,
-/// velocidade × tempo e tempo parado, no balde atual e na janela curta do mapa de calor.
+/// Acumuladores de um trecho direcionado, juntos: cada veículo soma em quase todos a cada passo.
 #[derive(Clone, Copy, Default)]
 #[repr(align(32))]
-struct Acc {
+struct DirAcc {
+    // balde atual
     occ: f32,
     spd: f32,
     stop: f32,
+    // janela curta do mapa de calor
     w_occ: f32,
     w_spd: f32,
     w_stop: f32,
+    run_entries: u32,
+    entries: u16,
 }
 
 pub struct Metrics {
     nd: usize,
     nz: usize,
     // balde atual
-    acc: Vec<Acc>,
-    entries: Vec<u16>,
+    dir: Vec<DirAcc>,
     bucket_start: f64,
-    // mapa de calor em tempo real
+    // média móvel da janela curta, para o mapa de calor em tempo real
     ema_ratio: Vec<f32>,
     ema_queue: Vec<f32>,
     seen: Vec<bool>,
@@ -38,7 +40,6 @@ pub struct Metrics {
     // totais da execução (para comparar cenários)
     run_occ: Vec<f32>,
     run_spd: Vec<f32>,
-    run_entries: Vec<u32>,
     /// por balde finalizado: razão de velocidade (0..254) por trecho direcionado
     pub hist_speed: Vec<Vec<u8>>,
     // cruzamentos
@@ -75,8 +76,7 @@ impl Metrics {
         Metrics {
             nd,
             nz,
-            acc: vec![Acc::default(); nd],
-            entries: vec![0; nd],
+            dir: vec![DirAcc::default(); nd],
             bucket_start: -1.0,
             ema_ratio: vec![1.0; nd],
             ema_queue: vec![0.0; nd],
@@ -84,7 +84,6 @@ impl Metrics {
             window_start: -1.0,
             run_occ: vec![0.0; nd],
             run_spd: vec![0.0; nd],
-            run_entries: vec![0; nd],
             hist_speed: Vec::new(),
             node_delay: vec![0.0; nodes],
             node_queue_max: vec![0; nodes],
@@ -109,10 +108,16 @@ impl Metrics {
         }
     }
 
+    /// Lê os acumuladores do trecho `d` (leitura antecipada, ver `Sim::touch_metrics`).
+    #[inline]
+    pub fn touch(&self, d: usize) -> u32 {
+        self.dir[d].run_entries
+    }
+
     /// Um veículo numa faixa do trecho direcionado `d` durante `dt` com velocidade `v`.
     #[inline]
     pub fn sample(&mut self, d: usize, v: f32, dt: f32, node: usize, dist_to_end: f32) {
-        let a = &mut self.acc[d];
+        let a = &mut self.dir[d];
         a.occ += dt;
         a.spd += v * dt;
         a.w_occ += dt;
@@ -140,8 +145,8 @@ impl Metrics {
     }
 
     pub fn entered(&mut self, d: usize) {
-        self.entries[d] = self.entries[d].saturating_add(1);
-        self.run_entries[d] += 1;
+        self.dir[d].entries = self.dir[d].entries.saturating_add(1);
+        self.dir[d].run_entries += 1;
     }
 
     pub fn trip_done(&mut self, from: usize, to: usize, travel: f64, free: f64) {
@@ -173,9 +178,9 @@ impl Metrics {
         // janela de calor (5 s): mistura exponencial; sem veículos, volta lentamente ao fluxo livre
         if now - self.window_start >= 5.0 {
             for d in 0..self.nd {
-                if self.acc[d].w_occ > 0.0 {
-                    let ratio = ((self.acc[d].w_spd / self.acc[d].w_occ) / free_speed(d).max(0.5)).clamp(0.0, 1.0);
-                    let q = (self.acc[d].w_stop / self.acc[d].w_occ).clamp(0.0, 1.0);
+                if self.dir[d].w_occ > 0.0 {
+                    let ratio = ((self.dir[d].w_spd / self.dir[d].w_occ) / free_speed(d).max(0.5)).clamp(0.0, 1.0);
+                    let q = (self.dir[d].w_stop / self.dir[d].w_occ).clamp(0.0, 1.0);
                     if self.seen[d] {
                         self.ema_ratio[d] = 0.65 * self.ema_ratio[d] + 0.35 * ratio;
                         self.ema_queue[d] = 0.65 * self.ema_queue[d] + 0.35 * q;
@@ -184,9 +189,9 @@ impl Metrics {
                         self.ema_queue[d] = q;
                         self.seen[d] = true;
                     }
-                    self.acc[d].w_occ = 0.0;
-                    self.acc[d].w_spd = 0.0;
-                    self.acc[d].w_stop = 0.0;
+                    self.dir[d].w_occ = 0.0;
+                    self.dir[d].w_spd = 0.0;
+                    self.dir[d].w_stop = 0.0;
                 } else if self.seen[d] {
                     self.ema_ratio[d] += (1.0 - self.ema_ratio[d]) * 0.12;
                     self.ema_queue[d] *= 0.88;
@@ -197,16 +202,16 @@ impl Metrics {
         if now - self.bucket_start >= BUCKET_S {
             let mut row = vec![NO_DATA; self.nd];
             for d in 0..self.nd {
-                if self.acc[d].occ > 0.0 {
-                    let ratio = ((self.acc[d].spd / self.acc[d].occ) / free_speed(d).max(0.5)).clamp(0.0, 1.0);
+                if self.dir[d].occ > 0.0 {
+                    let ratio = ((self.dir[d].spd / self.dir[d].occ) / free_speed(d).max(0.5)).clamp(0.0, 1.0);
                     row[d] = (ratio * 254.0).round() as u8;
-                    self.run_occ[d] += self.acc[d].occ;
-                    self.run_spd[d] += self.acc[d].spd;
+                    self.run_occ[d] += self.dir[d].occ;
+                    self.run_spd[d] += self.dir[d].spd;
                 }
-                self.acc[d].occ = 0.0;
-                self.acc[d].spd = 0.0;
-                self.acc[d].stop = 0.0;
-                self.entries[d] = 0;
+                self.dir[d].occ = 0.0;
+                self.dir[d].spd = 0.0;
+                self.dir[d].stop = 0.0;
+                self.dir[d].entries = 0;
             }
             if self.hist_speed.len() >= HIST_MAX {
                 self.hist_speed.remove(0);
@@ -247,7 +252,7 @@ impl Metrics {
     pub fn run_ratio(&self, free_speed: &dyn Fn(usize) -> f32) -> Vec<u8> {
         (0..self.nd)
             .map(|d| {
-                let (o, s) = (self.run_occ[d] + self.acc[d].occ, self.run_spd[d] + self.acc[d].spd);
+                let (o, s) = (self.run_occ[d] + self.dir[d].occ, self.run_spd[d] + self.dir[d].spd);
                 if o <= 0.0 {
                     NO_DATA
                 } else {

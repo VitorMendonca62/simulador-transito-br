@@ -2,23 +2,22 @@
 //! por zona de destino dá o tempo de cada faixa até a zona.
 
 use crate::net::*;
-use std::cmp::Ordering;
+use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
 pub const NONE: u32 = u32::MAX;
 
-#[derive(Copy, Clone, PartialEq)]
-struct Item(f32, u32);
-impl Eq for Item {}
-impl Ord for Item {
-    fn cmp(&self, o: &Self) -> Ordering {
-        o.0.partial_cmp(&self.0).unwrap_or(Ordering::Equal).then(o.1.cmp(&self.1))
-    }
+/// Item do heap (tempo, faixa) numa chave só: sai primeiro o menor tempo e, no empate, a menor faixa. Os bits de um f32
+/// não negativo têm a mesma ordem do número, então uma comparação de inteiros basta.
+type Item = Reverse<u64>;
+#[inline]
+fn item(d: f32, l: u32) -> Item {
+    debug_assert!(d >= 0.0);
+    Reverse((d.to_bits() as u64) << 32 | l as u64)
 }
-impl PartialOrd for Item {
-    fn partial_cmp(&self, o: &Self) -> Option<Ordering> {
-        Some(self.cmp(o))
-    }
+#[inline]
+fn unitem(i: Item) -> (f32, u32) {
+    (f32::from_bits((i.0 >> 32) as u32), i.0 as u32)
 }
 
 /// Velocidade livre (m/s) usada no roteamento e como `v0` base da via.
@@ -141,9 +140,9 @@ impl LaneRouter {
         let mut heap = BinaryHeap::new();
         for &t in targets {
             dist[t as usize] = self.time[t as usize];
-            heap.push(Item(dist[t as usize], t));
+            heap.push(item(dist[t as usize], t));
         }
-        while let Some(Item(d, b)) = heap.pop() {
+        while let Some((d, b)) = heap.pop().map(unitem) {
             if d > dist[b as usize] {
                 continue;
             }
@@ -152,7 +151,7 @@ impl LaneRouter {
                 let nd = d + pen + self.time[a as usize];
                 if nd < dist[a as usize] {
                     dist[a as usize] = nd;
-                    heap.push(Item(nd, a));
+                    heap.push(item(nd, a));
                 }
             }
             for &a in &self.nb[b as usize] {
@@ -162,7 +161,7 @@ impl LaneRouter {
                 let nd = d + self.change[a as usize] * self.change_mul[b as usize];
                 if nd < dist[a as usize] {
                     dist[a as usize] = nd;
-                    heap.push(Item(nd, a));
+                    heap.push(item(nd, a));
                 }
             }
         }
@@ -176,10 +175,10 @@ impl LaneRouter {
             let li = local_of(t);
             if li != NONE {
                 dist[li as usize] = self.time[t as usize];
-                heap.push(Item(dist[li as usize], t));
+                heap.push(item(dist[li as usize], t));
             }
         }
-        while let Some(Item(d, b)) = heap.pop() {
+        while let Some((d, b)) = heap.pop().map(unitem) {
             let lb = local_of(b);
             if d > dist[lb as usize] {
                 continue;
@@ -193,7 +192,7 @@ impl LaneRouter {
                 let nd = d + pen + self.time[a as usize];
                 if nd < dist[la as usize] {
                     dist[la as usize] = nd;
-                    heap.push(Item(nd, a));
+                    heap.push(item(nd, a));
                 }
             }
             for &a in &self.nb[b as usize] {
@@ -207,7 +206,7 @@ impl LaneRouter {
                 let nd = d + self.change[a as usize] * self.change_mul[b as usize];
                 if nd < dist[la as usize] {
                     dist[la as usize] = nd;
-                    heap.push(Item(nd, a));
+                    heap.push(item(nd, a));
                 }
             }
         }

@@ -1,7 +1,7 @@
 //! Corredor de motos (versão 2, fase 8): faixa virtual entre duas faixas vizinhas do mesmo sentido, só para motos.
 //!
 //! O modelo continua de fila única: a moto no corredor `c` (entre as faixas `c` e `c + 1`) sai da lista da faixa
-//! (`edge_veh`) e entra na lista do corredor (`corr_veh[c]`), ordenada por `s`. `edge[i]` segue sendo uma das duas
+//! (`eh[e].list`) e entra na lista do corredor (`corr_veh[c]`), ordenada por `s`. `edge[i]` segue sendo uma das duas
 //! faixas (a "de referência", a de menor custo até o destino): dá a conversão, a velocidade livre, a retenção e as
 //! métricas. Os carros não a veem como líder (ela passa ao lado), mas não trocam de faixa por cima dela
 //! (`corr_blocks`), e ela não passa por quem invade o corredor (carro no meio de uma troca, ônibus em faixa estreita).
@@ -17,13 +17,13 @@ impl Sim {
     /// Limites do corredor da moto `i`: a parcela "corredor rápido" (`MB_FAST`, fase 9) entra com o trânsito a até
     /// 40 km/h, só volta acima de 60 km/h e anda até 25 km/h acima do fluxo; as demais seguem os da fase 8.
     fn corr_vmax(&self, i: usize) -> f32 {
-        if self.moto_beh[i] & MB_FAST != 0 { CORR_VMAX_FAST } else { CORR_VMAX }
+        if self.veh[i].moto_beh & MB_FAST != 0 { CORR_VMAX_FAST } else { CORR_VMAX }
     }
     fn corr_vout(&self, i: usize) -> f32 {
-        if self.moto_beh[i] & MB_FAST != 0 { CORR_VOUT_FAST } else { CORR_VOUT }
+        if self.veh[i].moto_beh & MB_FAST != 0 { CORR_VOUT_FAST } else { CORR_VOUT }
     }
     fn corr_dv(&self, i: usize) -> f32 {
-        if self.moto_beh[i] & MB_FAST != 0 { CORR_DV_FAST } else { CORR_DV }
+        if self.veh[i].moto_beh & MB_FAST != 0 { CORR_DV_FAST } else { CORR_DV }
     }
 
     /// Eixo do corredor `c` (deslocamento lateral, no sistema do trecho, como `LaneRt::off`).
@@ -37,19 +37,19 @@ impl Sim {
         let pos = list.partition_point(|&j| self.veh[j as usize].s < s);
         self.corr_veh[c].insert(pos, id as u32);
         self.corr_bits[c / 64] |= 1 << (c % 64);
-        self.corr[id] = c as u32;
+        self.vex[id].corr = c as u32;
     }
 
     /// Tira a moto `id` do corredor em que está.
     pub(super) fn corr_unlink(&mut self, id: usize) {
-        let c = self.corr[id] as usize;
+        let c = self.vex[id].corr as usize;
         let list = &mut self.corr_veh[c];
         let p = list.iter().position(|&x| x as usize == id).unwrap();
         list.remove(p);
         if list.is_empty() {
             self.corr_bits[c / 64] &= !(1 << (c % 64));
         }
-        self.corr[id] = NONE;
+        self.vex[id].corr = NONE;
     }
 
     /// Corredores ocupados, em ordem.
@@ -83,7 +83,9 @@ impl Sim {
 
     /// Há moto num corredor ao lado da faixa `e`?
     pub(super) fn corr_beside(&self, e: usize) -> bool {
-        (e > 0 && self.corr_ok[e - 1] && !self.corr_veh[e - 1].is_empty()) || (self.corr_ok[e] && !self.corr_veh[e].is_empty())
+        // só há moto onde `corr_ok`; os bits evitam tocar nas listas
+        let on = |c: usize| self.corr_bits[c / 64] & (1 << (c % 64)) != 0;
+        (e > 0 && on(e - 1)) || on(e)
     }
 
     /// Há moto de um corredor ao lado da faixa `e` ainda saindo dela de lado (`lat`) com a carroceria entre `a` e `b`?
@@ -130,11 +132,11 @@ impl Sim {
     pub(super) fn corr_flow(&self, c: usize, s: f32) -> f32 {
         let mut v = 0.0f32;
         for l in [c, c + 1] {
-            let list = &self.edge_veh[l];
+            let list = &self.eh[l].list;
             let p = list.partition_point(|&j| self.veh[j as usize].s < s - 3.0);
             let vl = match list.get(p) {
                 Some(&j) if self.veh[j as usize].s - s < CORR_LOOK => self.veh[j as usize].v,
-                _ => self.lanes[l].vfree,
+                _ => self.eh[l].vmax,
             };
             v = v.max(vl);
         }
@@ -146,7 +148,7 @@ impl Sim {
         let s = self.veh[i].s;
         let mut best = None;
         for l in [c, c + 1] {
-            let list = &self.edge_veh[l];
+            let list = &self.eh[l].list;
             let p = list.partition_point(|&j| self.veh[j as usize].s < s);
             for &j in &list[p..] {
                 let j = j as usize;
@@ -181,7 +183,7 @@ impl Sim {
             }
         }
         for l in [c, c + 1] {
-            let list = &self.edge_veh[l];
+            let list = &self.eh[l].list;
             let p = list.partition_point(|&j| self.veh[j as usize].s < s - len - 1.0);
             for &j in &list[p..] {
                 let j = j as usize;
@@ -209,7 +211,7 @@ impl Sim {
 
     /// A ponta da faixa `e` deixa a moto chegar à linha pelo corredor (semáforo, ou saída da rede)?
     fn corr_to_line(&self, i: usize, e: usize) -> bool {
-        self.end_sig[self.lanes[e].end_id as usize] || self.veh[i].choice == SINK
+        self.end_sig[self.eh[e].from as usize] || self.veh[i].choice == SINK
     }
 
     /// Moto numa faixa: entra num dos corredores dela (`e - 1|e` ou `e|e + 1`) se o trânsito ao lado está lento e uma
@@ -217,10 +219,10 @@ impl Sim {
     pub(super) fn try_corridor(&mut self, i: usize, own: f32) -> bool {
         let e = self.veh[i].edge as usize;
         let s = self.veh[i].s;
-        let rest = self.lanes[e].len - s;
+        let rest = self.eh[e].len - s;
         let need = self.veh[i].vlen + 3.0 + if self.corr_to_line(i, e) { 0.0 } else { CORR_END_FREE + 40.0 };
         // nos primeiros metros da faixa chegam veículos da conversão e nascem os da zona: entra mais adiante
-        if rest < need || s < self.veh[i].vlen + 8.0 || self.dwell[i] > 0.0 || self.veh[i].lat.abs() > 0.5 {
+        if rest < need || s < self.veh[i].vlen + 8.0 || self.vex[i].dwell > 0.0 || self.veh[i].lat.abs() > 0.5 {
             return false;
         }
         let drv = self.drv(i);
@@ -236,7 +238,7 @@ impl Sim {
                 list[p..].iter().take_while(|&&j| self.veh[j as usize].s - s < 100.0).count() as f32
             };
             for h in [c, c + 1] {
-                let k = if h == e { own } else { self.stay_cost(drv, h).0 };
+                let k = if h == e { own } else { self.stay_cost_of(i, drv, h).0 };
                 let kq = k + CORR_QUEUE_S * ahead;
                 if k.is_finite() && (!own.is_finite() || k <= own + 5.0) && best.map_or(true, |b| kq < b.0) {
                     best = Some((kq, c, h));
@@ -252,9 +254,9 @@ impl Sim {
         self.veh[i].edge = h as u32;
         self.corr_insert(c, i);
         self.veh[i].lat += old - self.corr_mid(c);
-        self.blink_to[i] = NONE;
+        self.vex[i].blink_to = NONE;
         self.veh[i].mand = false;
-        self.stop_at[i] = f32::NAN;
+        self.vex[i].stop_at = f32::NAN;
         if h != e {
             self.t_due[i] = self.time as f32 + self.free_left(h, s);
         }
@@ -271,7 +273,7 @@ impl Sim {
             return false; // moto na contramão ao lado da faixa (fase 9)
         }
         let s = self.veh[i].s;
-        let list = &self.edge_veh[to];
+        let list = &self.eh[to].list;
         let p = list.partition_point(|&j| self.veh[j as usize].s < s);
         if let Some(&j) = list.get(p) {
             let j = j as usize;
@@ -295,16 +297,16 @@ impl Sim {
                 }
             }
         }
-        let c = self.corr[i] as usize;
+        let c = self.vex[i].corr as usize;
         let mid = self.corr_mid(c);
         self.corr_unlink(i);
         self.veh[i].mand = false;
-        self.blink_to[i] = NONE;
+        self.vex[i].blink_to = NONE;
         let e = self.veh[i].edge as usize;
         self.veh[i].edge = to as u32;
         self.insert_sorted(to as u32, i);
         self.veh[i].lat += mid - self.lanes[to].off;
-        self.stop_at[i] = f32::NAN;
+        self.vex[i].stop_at = f32::NAN;
         if to != e {
             self.t_due[i] = self.time as f32 + self.free_left(to, s);
         }
@@ -321,9 +323,9 @@ impl Sim {
             self.remove_vehicle(i);
             return;
         }
-        let c = self.corr[i] as usize;
+        let c = self.vex[i].corr as usize;
         let drv = self.drv(i);
-        let (ca, cb) = (self.stay_cost(drv, c).0, self.stay_cost(drv, c + 1).0);
+        let (ca, cb) = (self.stay_cost_of(i, drv, c).0, self.stay_cost_of(i, drv, c + 1).0);
         let e = self.veh[i].edge as usize;
         let (own, other, oc) = if e == c { (ca, c + 1, cb) } else { (cb, c, ca) };
         if oc + 2.0 < own || (!own.is_finite() && oc.is_finite()) {
@@ -334,7 +336,7 @@ impl Sim {
         let home = self.veh[i].edge as usize;
         let hc = ca.min(cb);
         let s = self.veh[i].s;
-        let rest = self.lanes[home].len - s;
+        let rest = self.eh[home].len - s;
         // rota: melhor faixa fora do par (com o custo de trocar até ela)
         let (lo, hi) = self.lanes_of(home);
         let w = self.lane_w[home];
@@ -344,7 +346,7 @@ impl Sim {
                 continue;
             }
             let d = if l < c { c - l } else { l - (c + 1) };
-            let k = self.stay_cost(drv, l).0 + w * d as f32 * self.lc_mul(l);
+            let k = self.stay_cost_of(i, drv, l).0 + w * d as f32 * self.lc_mul(l);
             if side.map_or(true, |x| k < x.0) {
                 side = Some((k, l));
             }
@@ -353,13 +355,13 @@ impl Sim {
             Some((k, _)) => k.is_finite() && (!hc.is_finite() || k + 10.0 < hc),
             None => !hc.is_finite(),
         };
-        let st = self.end_state[self.lanes[home].end_id as usize];
+        let st = self.end_state[self.eh[home].from as usize];
         let at_light = self.corr_to_line(i, home) && rest < 40.0 && (st == 1 || st == 2);
         let flowing = !at_light && self.corr_flow(c, s) > self.corr_vout(i);
         let free_end = !self.corr_to_line(i, home) && rest < CORR_END_FREE + 40.0;
         if !(route_out || flowing || free_end) {
             self.veh[i].mand = false;
-            self.blink_to[i] = NONE;
+            self.vex[i].blink_to = NONE;
             self.veh[i].cool = 0.6;
             return;
         }
@@ -372,10 +374,10 @@ impl Sim {
         let ok = self.corr_exit(i, first, forced) || self.corr_exit(i, second, forced);
         if !ok && forced {
             // pede passagem (seta): quem vem logo atrás na faixa pode ceder (`courtesy`), como na troca obrigatória
-            if self.blink_to[i] != first as u32 || self.time as f32 - self.blink_t[i] > 8.0 {
-                self.blink_t[i] = self.time as f32;
+            if self.vex[i].blink_to != first as u32 || self.time as f32 - self.vex[i].blink_t > 8.0 {
+                self.vex[i].blink_t = self.time as f32;
             }
-            self.blink_to[i] = first as u32;
+            self.vex[i].blink_to = first as u32;
             self.veh[i].mand = true;
         }
         self.veh[i].cool = if ok { 2.0 } else { 0.4 };
@@ -383,7 +385,7 @@ impl Sim {
 
     /// Líder de quem é a primeira moto do corredor (faixa de referência `e`).
     fn corr_front_lead(&mut self, net: &Net, i: usize, e: usize) -> Option<(f32, f32)> {
-        let rest = self.edge_len[e] - self.veh[i].s;
+        let rest = self.eh[e].len - self.veh[i].s;
         if !self.corr_to_line(i, e) {
             // nó sem semáforo: o corredor acaba antes dele e a moto volta para uma faixa (`corr_update`). Com a saída
             // pedida (seta) e sem vão ao lado (carros parados a 2 m, menos que uma moto), avança até a linha: passa à
@@ -405,7 +407,7 @@ impl Sim {
         }
         // carro da faixa de referência andando à frente dela, perto da linha: ele entra primeiro
         if rest < 15.0 {
-            if let Some(&j) = self.edge_veh[e].last() {
+            if let Some(&j) = self.eh[e].list.last() {
                 let j = j as usize;
                 if self.veh[j].v > 1.0 && self.veh[j].s > self.veh[i].s {
                     // atrás dele, segue-o; ao lado dele, espera na linha que ele passe
@@ -435,13 +437,13 @@ impl Sim {
                     self.corr_front_lead(net, i, e)
                 };
                 lead = min_lead(lead, self.corr_intruder(c, i));
-                let rest = self.edge_len[e] - self.veh[i].s;
+                let rest = self.eh[e].len - self.veh[i].s;
                 self.veh[i].held_box = false;
                 let cc = self.veh[i].choice;
                 if front && self.veh[i].enter_ok && cc != NONE && cc != SINK && rest < 40.0 {
                     let o = self.occ_obstacle(net, i, cc, -rest);
                     if o.is_none() && self.occ_skipped {
-                        self.occ_go[i] = cc + 1;
+                        self.vex[i].occ_go = cc + 1;
                     }
                     if let Some(o) = o {
                         self.veh[i].held_box = true;
@@ -506,27 +508,27 @@ impl Sim {
         if self.veh[i].choice == SINK {
             return Some((home, SINK));
         }
-        let c = self.corr[i] as usize;
+        let c = self.vex[i].corr as usize;
         let other = if home == c { c + 1 } else { c };
-        let over = (self.veh[i].s - self.edge_len[home]).max(0.0);
+        let over = (self.veh[i].s - self.eh[home].len).max(0.0);
         let drv = self.drv(i);
-        let hc = self.stay_cost(drv, home).0;
+        let hc = self.stay_cost_of(i, drv, home).0;
         // começo do verde (ou ponta sem semáforo, saída da rede): quem estava parado na linha sai na frente do carro
-        let head = self.green_age[self.lanes[home].end_id as usize] < CORR_GREEN_HEAD;
+        let head = self.green_age[self.eh[home].from as usize] < CORR_GREEN_HEAD;
         // das duas faixas, a de conversão mais livre (as motos da fila do corredor saem alternando entre elas)
         let mut best: Option<(f32, usize, u32)> = None;
         for l in [home, other] {
             let cc = if l == home {
                 self.veh[i].choice
             } else {
-                let (k, cc) = self.stay_cost(drv, l);
+                let (k, cc) = self.stay_cost_of(i, drv, l);
                 if !k.is_finite() || k > hc + 5.0 || cc == NONE || cc == SINK {
                     continue;
                 }
                 cc
             };
-            let room = self.edge_veh[cc as usize].first().map_or(f32::INFINITY, |&j| self.veh[j as usize].s - self.veh[j as usize].vlen);
-            let car = self.edge_veh[l].last().map_or(true, |&j| {
+            let room = self.eh[cc as usize].list.first().map_or(f32::INFINITY, |&j| self.veh[j as usize].s - self.veh[j as usize].vlen);
+            let car = self.eh[l].list.last().map_or(true, |&j| {
                 let j = j as usize;
                 let gap = self.veh[i].s - self.veh[i].vlen - self.veh[j].s;
                 // parado, ou arrancando devagar com a moto já à frente dele (ele cede), ou atrás com distância para frear
@@ -545,17 +547,17 @@ impl Sim {
     /// (`corr_pick`; de volta à lista da faixa, só para a passagem de `advance`); senão espera na linha.
     pub(super) fn corr_to_conn(&mut self, i: usize) -> bool {
         let Some((l, cc)) = self.corr_pick(i, true) else {
-            let len = self.edge_len[self.veh[i].edge as usize];
+            let len = self.eh[self.veh[i].edge as usize].len;
             self.veh[i].s = len - 0.01;
             self.veh[i].v = 0.0;
             return false;
         };
-        let c = self.corr[i] as usize;
+        let c = self.vex[i].corr as usize;
         // a moto segue desenhada onde está (`advance` passa o deslocamento ao sistema da conversão)
         self.veh[i].lat += self.corr_mid(c) - self.lanes[l].off;
         self.corr_unlink(i);
         if l != self.veh[i].edge as usize {
-            self.veh[i].s += self.edge_len[l] - self.edge_len[self.veh[i].edge as usize];
+            self.veh[i].s += self.eh[l].len - self.eh[self.veh[i].edge as usize].len;
             self.veh[i].edge = l as u32;
         }
         self.veh[i].choice = cc;
@@ -573,7 +575,7 @@ impl Sim {
             for &m in &self.corr_veh[c] {
                 let m = m as usize;
                 for l in [c, c + 1] {
-                    for &j in &self.edge_veh[l] {
+                    for &j in self.eh[l].list.iter() {
                         let j = j as usize;
                         let lon = self.veh[j].s > self.veh[m].s - self.veh[m].vlen && self.veh[j].s - self.veh[j].vlen < self.veh[m].s;
                         let lat = (self.lanes[l].off + self.veh[j].lat - (self.corr_mid(c) + self.veh[m].lat)).abs() < half_w(self.veh[j].kind) + half_w(KIND_MOTO) - 0.05;
@@ -595,7 +597,7 @@ impl Sim {
     }
 
     pub fn in_corridor(&self, i: usize) -> bool {
-        i < self.corr.len() && self.veh[i].alive && self.corr[i] != NONE
+        i < self.vex.len() && self.alive[i] && self.vex[i].corr != NONE
     }
 
     /// Diagnóstico (testes): motos do corredor paradas na linha à frente do primeiro carro (parado) da faixa de referência.
@@ -606,18 +608,18 @@ impl Sim {
             .filter_map(|&c| self.corr_veh[c as usize].last().map(|&m| m as usize))
             .filter(|&m| {
                 let e = self.veh[m].edge as usize;
-                self.edge_len[e] - self.veh[m].s < 1.0
-                    && self.edge_veh[e].last().is_some_and(|&j| self.veh[j as usize].v < 0.1 && self.veh[j as usize].s < self.veh[m].s)
+                self.eh[e].len - self.veh[m].s < 1.0
+                    && self.eh[e].list.last().is_some_and(|&j| self.veh[j as usize].v < 0.1 && self.veh[j as usize].s < self.veh[m].s)
             })
             .count()
     }
 
     pub fn dbg_veh(&self, i: usize) -> String {
-        format!("#{i}k{} e{} lat{:.2} off{:.2} s{:.1}/{:.0} v{:.1} c{} ch{} ok{} w{:.0}", self.veh[i].kind, self.veh[i].edge, self.veh[i].lat, self.lanes.get(self.veh[i].edge as usize).map_or(f32::NAN, |l| l.off), self.veh[i].s, self.edge_len[self.veh[i].edge as usize], self.veh[i].v, self.corr[i] as i64, self.veh[i].choice as i64, self.veh[i].enter_ok as u8, self.veh[i].wait)
+        format!("#{i}k{} e{} lat{:.2} off{:.2} s{:.1}/{:.0} v{:.1} c{} ch{} ok{} w{:.0}", self.veh[i].kind, self.veh[i].edge, self.veh[i].lat, self.lanes.get(self.veh[i].edge as usize).map_or(f32::NAN, |l| l.off), self.veh[i].s, self.eh[self.veh[i].edge as usize].len, self.veh[i].v, self.vex[i].corr as i64, self.veh[i].choice as i64, self.veh[i].enter_ok as u8, self.veh[i].wait)
     }
 
     pub fn debug_slots(&self) -> usize {
-        self.veh.len()
+        self.alive.len()
     }
 
     /// Diagnóstico (testes): tempo parado (s) de cada moto na rede.
@@ -628,11 +630,11 @@ impl Sim {
 
     /// Diagnóstico para testes: motos paradas há entre `a` e `b` s.
     pub fn moto_ids_waiting(&self, a: f32, b: f32) -> Vec<usize> {
-        (0..self.veh.len()).filter(|&i| self.veh[i].alive && self.veh[i].kind == KIND_MOTO && self.veh[i].wait > a && self.veh[i].wait <= b).collect()
+        (0..self.alive.len()).filter(|&i| self.alive[i] && self.veh[i].kind == KIND_MOTO && self.veh[i].wait > a && self.veh[i].wait <= b).collect()
     }
 
     pub fn moto_waits(&self) -> Vec<f32> {
-        (0..self.veh.len()).filter(|&i| self.veh[i].alive && self.veh[i].kind == KIND_MOTO).map(|i| self.veh[i].wait).collect()
+        (0..self.alive.len()).filter(|&i| self.alive[i] && self.veh[i].kind == KIND_MOTO).map(|i| self.veh[i].wait).collect()
     }
 
     /// Motos no corredor agora.

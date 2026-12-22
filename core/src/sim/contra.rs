@@ -163,17 +163,17 @@ impl Sim {
 
     /// A faixa `l` tem alguém nela, numa conversão que chega a ela, ou liberado perto da linha rumo a ela.
     fn lane_entering(&self, l: usize) -> bool {
-        if !self.edge_veh[l].is_empty() {
+        if self.occ(l) {
             return true;
         }
         self.lane_in[l].iter().any(|&p| {
-            if !self.edge_veh[p as usize].is_empty() {
+            if self.occ(p as usize) {
                 return true;
             }
-            let fl = self.conns[p as usize - self.nl].from as usize;
-            self.edge_veh[fl].last().map_or(false, |&j| {
+            let fl = self.eh[p as usize].from as usize;
+            self.vehs(fl).last().map_or(false, |&j| {
                 let j = j as usize;
-                self.veh[j].choice == p && self.veh[j].enter_ok && self.lanes[fl].len - self.veh[j].s < CONTRA_NEAR
+                self.veh[j].choice == p && self.veh[j].enter_ok && self.eh[fl].len - self.veh[j].s < CONTRA_NEAR
             })
         })
     }
@@ -196,12 +196,12 @@ impl Sim {
             if !self.lanes[cl].contra {
                 continue;
             }
-            let len = self.lanes[cl].len;
-            for &m in &self.edge_veh[cl] {
+            let len = self.eh[cl].len;
+            for &m in self.eh[cl].list.iter() {
                 let m = m as usize;
                 let (m0, m1) = (self.veh[m].s - self.veh[m].vlen, self.veh[m].s);
                 for &a in &self.contra_adj[cl] {
-                    for &j in &self.edge_veh[a as usize] {
+                    for &j in self.eh[a as usize].list.iter() {
                         let j = j as usize;
                         // posição de j medida a partir do nó final do trecho
                         let (j0, j1) = (len - self.veh[j].s, len - self.veh[j].s + self.veh[j].vlen);
@@ -217,6 +217,6 @@ impl Sim {
 
     /// Motos andando na contramão agora.
     pub fn motos_in_contra(&self) -> usize {
-        (0..self.nl).filter(|&l| self.lanes[l].contra).map(|l| self.edge_veh[l].len()).sum()
+        (0..self.nl).filter(|&l| self.lanes[l].contra).map(|l| self.eh[l].list.len()).sum()
     }
 }

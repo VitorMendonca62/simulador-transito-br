@@ -328,6 +328,34 @@ no navegador não foi medido sobre esta versão. Validação: `recife_fingerprin
 decisões de todos os veículos, minuto a minuto) igual bit a bit em 4 cenários de 9 a 12 min, com motos, ônibus e
 infratores; 92 testes passam.
 
+**2026-12-21: disposição dos dados na memória** (`sim/hot.rs`, novo; `sim/mod.rs`, `metrics.rs`, `route.rs`), resultado
+idêntico. O perfil por linha mostrou ~2.000 ciclos por veículo e por passo, espalhados pelos **primeiros acessos** a cada
+vetor: o passo esperava a memória, não o cálculo. O B1 de outubro (4 campos juntos) não rendeu porque deixava de fora os
+outros ~36 vetores por veículo e os ~10 por aresta.
+- Veículo em dois registros de 64 bytes (uma linha de cache): `VehHot` (todo passo) e `VehExt` (rota, seta, parada).
+  Aresta em um (`EdgeHot`): lista de veículos (até 5 ids dentro do próprio registro, `VehList`), comprimento, velocidade,
+  destino, origem e flags. Acumuladores das métricas por trecho num registro só (B2 de outubro).
+- Conflitos com origem, saída e preferência já resolvidas: sem ninguém por perto, `may_enter` só lê os bits de ocupação.
+- **Leitura antecipada** (`touch_*`): antes de cada bloco de 32 arestas/veículos, lê um campo de cada registro que o
+  bloco vai usar. As faltas de cache correm em paralelo (o WASM não tem prefetch).
+- `stay_cost` com cache também no corredor das motos; candidatos a trocar de aresta anotados na integração.
+- Heap do Dijkstra com chave inteira: início nativo (com as árvores iniciais) 1,29 → 1,01 s.
+
+Ryzen 5 5500U, base e versão nova ao mesmo tempo, cada uma num grupo de núcleos com L3 próprio (e trocando de lado):
+
+| Medida | Antes | Depois |
+|---|---|---|
+| Passo nativo, cenário real, min 20 (15,5 mil veíc., rotas fora) | 8,5–8,9 ms | 5,9–6,0 ms (**−31 a −33 %**) |
+| Idem, todas as parcelas de infração altas, min 16 (11,7 mil) | 7,20 ms | 4,45 ms (**−38 %**) |
+| WASM (Node, rotas no passo), 2ª metade de 14 min | 8,12 ms | 5,71 ms (**−30 %**) |
+
+Validação: estado de todos os veículos igual nos 20 blocos do `perf_sim` e nos 16 do cenário com parcelas altas (outra
+semente e outra hora), `recife_behavior` com 3 sementes igual linha a linha, 92 testes.
+
+Na main, esta versão **substitui** a anterior (`Veh` + `EdgeList`, acima), que atacava o mesmo problema. Medida contra ela:
+nativo, 4 zonas com 25 % de motos, min 6–8, núcleo fixo, 3 rodadas alternadas: 5,63 → **3,76 ms por passo (−33 %)**.
+`recife_fingerprint` igual bit a bit em 3 cenários de 8 min (base; motos e parcelas altas; o mesmo com ônibus e CTTU).
+
 ## 6. Testado e descartado nesta auditoria
 
 | Opção | Resultado |
